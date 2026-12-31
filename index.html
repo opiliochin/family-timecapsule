@@ -92,7 +92,7 @@ div.cap{cursor:default}
 .inner{padding-block:12px 40px}
 .who{display:flex;gap:8px;overflow-x:auto;padding:3px 3px 12px;margin-inline:-3px}.who button{flex:none;min-height:46px;min-width:46px;padding:4px 18px;border-radius:23px;border:2px solid rgba(255,255,255,.35);background:none;font-weight:700}.who button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:var(--ink)}
 .two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px}.sheet.two label{margin-top:0}@media(max-width:520px){.sheet.two{grid-template-columns:minmax(0,1fr)}}.sheet .nm.nm{flex:1;border-width:0 0 2px;border-radius:0;padding:4px 0;font-size:21px;font-weight:700}.sheet .vow.vow{margin-bottom:8px}
-.sheet.gold{background:var(--gold)}.sheet .hd h2{margin:0}.p{margin-top:16px;padding-bottom:6px}.mid{text-align:center}.link{border:0;background:none;color:#f0dfd3;min-height:46px;padding:0 16px;text-decoration:underline;text-underline-offset:4px}.btn.bad{background:var(--bad)}.imp summary{color:#f0dfd3;justify-content:center;font-weight:400;text-decoration:underline;text-underline-offset:4px}.back{border:0;background:none;color:var(--pale);min-height:44px;padding:0;font-weight:700;margin-bottom:8px}
+.sheet.gold{background:var(--gold)}.sheet .hd h2{margin:0}.p{margin-top:16px;padding-bottom:6px}.mid{text-align:center}.nrow{display:flex;gap:6px;align-items:flex-end}.nrow>div{flex:1}.who .ren.ren{border-style:dashed;font-weight:400}.link{border:0;background:none;color:#f0dfd3;min-height:46px;padding:0 16px;text-decoration:underline;text-underline-offset:4px}.btn.bad{background:var(--bad)}.imp summary{color:#f0dfd3;justify-content:center;font-weight:400;text-decoration:underline;text-underline-offset:4px}.back{border:0;background:none;color:var(--pale);min-height:44px;padding:0;font-weight:700;margin-bottom:8px}
 blockquote{margin:10px 0 0;padding:12px;background:#f5efe9;border-radius:9px;white-space:pre-wrap}
 summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700}
 </style>
@@ -153,10 +153,10 @@ const unlock=async(box,pw)=>{let raw;try{raw=await sub.decrypt({name:'AES-GCM',i
   try{const k=await sub.importKey('raw',raw,'AES-GCM',false,['decrypt']);return{data:JSON.parse(td.decode(await sub.decrypt({name:'AES-GCM',iv:ub(box.iv)},k,ub(box.ct))))}}catch{return{why:'저장된 내용이 훼손되어 열 수 없습니다.'}}};
 
 /* ── 상태 ── */
-let S,undo=null,busy=false,asking=false;
+let S,undo=null,busy=false,asking=false,naming=false;
 const G=(t='',cond='',w=0)=>({id:uid(),t,cond,won:w});
 const seed=()=>({v:1,today:local(),view:'home',cur:null,who:'a',admin:'a',
-  fam:[{id:'a',name:'아빠'},{id:'b',name:'엄마'},{id:'c',name:'첫째'},{id:'d',name:'둘째'}],
+  fam:['a','b','c','d'].map(id=>({id,name:''})),
   caps:[{id:'c1',st:'draft',title:local().slice(0,4)+' 새해 다짐',openAt:local().slice(0,4)+'-12-31',by:{}}]});
 const fix=f=>{if(!Array.isArray(f.vows))f.vows=f.vow?[f.vow]:[];delete f.vow;return f};
 const said=f=>f.vows.filter(v=>v.trim());
@@ -165,7 +165,7 @@ const mine=(c,m)=>c.by[m]||(c.by[m]={vows:[],goals:[]});
 const sumOf=g=>g.reduce((a,x)=>a+(x.won||0),0);
 const total=c=>S.fam.reduce((a,f)=>a+sumOf(mine(c,f.id).goals),0);
 /* 비번은 관리자 한 사람만 쓴다. 이미 묻은 캡슐이 있으면 그 캡슐과 같은 비번이어야 한다 */
-const boss=()=>S.fam.find(f=>f.id===S.admin)?.name||'관리자';
+const boss=()=>S.fam.find(f=>f.id===S.admin)?.name.trim()||'관리자';
 const prev=()=>S.caps.filter(c=>c.box).sort((a,b)=>a.sealedAt<b.sealedAt?1:-1)[0];
 const folk=c=>c.pub||c.people||[];
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
@@ -196,10 +196,12 @@ const home=()=>{const by=(a,b)=>num(a.openAt)-num(b.openAt),pick=s=>S.caps.filte
   <section class="st d1"><div class="wrap"><details class="imp"><summary>백업에서 불러오기</summary><form class="sheet" id="imp"><label for="icode" style="margin-top:0">복사해 둔 백업 글</label><textarea id="icode"></textarea><p class="err" id="ierr" role="alert"></p><button class="btn" style="margin-top:10px">불러오기</button></form></details></div></section>`};
 
 const step=(k,n,t)=>`<div class="hd vh"><h3>${t}</h3><div class="step"><button type="button" data-act="less" data-k2="${k}" aria-label="${t} 줄이기" ${n?'':'disabled'}>−</button><b>${n}개</b><button type="button" data-act="more" data-k2="${k}" aria-label="${t} 늘리기" ${n<20?'':'disabled'}>+</button></div></div>`;
-const draft=c=>{const m=S.who,d=mine(c,m);return `<div class="wrap inner"><button type="button" class="back" data-act="home">← 처음으로</button>
+const nm=f=>f.name.trim()||'이름 없음';
+const names=()=>`<form class="sheet" id="nf"><h2>가족 이름</h2><p class="m">첫 번째 사람이 관리자입니다. 비번은 관리자만 씁니다.</p>${S.fam.map((f,i)=>`<div class="nrow"><div><label for="n${i}">${f.id===S.admin?'관리자':'가족'}</label><input id="n${i}" data-k="name" data-m="${f.id}" value="${esc(f.name)}" placeholder="이름이나 별명" autocomplete="off" maxlength="10"></div>${f.id===S.admin?'':`<button type="button" class="x" data-act="delfam" data-m="${f.id}">빼기</button>`}</div>`).join('')}<p class="err" id="nerr" role="alert"></p><div class="row" style="margin-top:14px"><button type="button" class="btn sub" data-act="addfam">사람 추가</button><button class="btn grow">완료</button></div></form>`;
+const draft=c=>{const m=S.who,d=mine(c,m);if(!S.fam.some(f=>f.name.trim()))naming=true;return naming?`<div class="wrap inner"><button type="button" class="back" data-act="home">← 처음으로</button>${names()}</div>`:`<div class="wrap inner"><button type="button" class="back" data-act="home">← 처음으로</button>
   <div class="sheet two"><div><label for="ttl">캡슐 이름</label><input id="ttl" data-k="title" value="${esc(c.title)}" maxlength="24"></div><div><label for="opn">여는 날</label><input id="opn" type="date" data-k="openAt" value="${c.openAt}"></div></div>
-  <div class="who scroll" role="group" aria-label="가족">${S.fam.map(f=>`<button type="button" data-act="who" data-id="${f.id}" aria-pressed="${f.id===m}">${esc(f.name)}</button>`).join('')}<button type="button" data-act="addfam" aria-label="가족 추가">+</button></div>
-  <div class="sheet"><div class="hd"><input id="nm" class="nm" data-k="name" value="${esc(S.fam.find(f=>f.id===m).name)}" aria-label="이름" maxlength="10">${m===S.admin?'<span class="m">관리자</span>':'<button type="button" class="x" data-act="delfam">빼기</button>'}</div>
+  <div class="who scroll" role="group" aria-label="가족">${S.fam.map(f=>`<button type="button" data-act="who" data-id="${f.id}" aria-pressed="${f.id===m}">${esc(nm(f))}</button>`).join('')}<button type="button" class="ren" data-act="name">이름 바꾸기</button></div>
+  <div class="sheet"><div class="hd"><h2>${esc(nm(S.fam.find(f=>f.id===m)))}</h2>${m===S.admin?'<span class="m">관리자</span>':''}</div>
   ${step('vows',d.vows.length,'다짐')}${d.vows.map((v,i)=>`<input id="vow${i}" class="vow" data-k="vow" data-i="${i}" value="${esc(v)}" placeholder="예: 아침마다 이불 개기" aria-label="다짐 ${i+1}" maxlength="80">`).join('')}
   ${step('goals',d.goals.length,'목표')}${d.goals.map((g,i)=>`<div class="goal"><label for="t${i}">목표 ${i+1}</label><input id="t${i}" data-k="t" data-i="${i}" value="${esc(g.t)}" placeholder="예: 책 읽기" maxlength="80"><div class="two"><div><label for="c${i}">달성 조건</label><input id="c${i}" data-k="cond" data-i="${i}" value="${esc(g.cond)}" placeholder="예: 12권 완독" maxlength="80"></div><div><label for="p${i}">상금 (원)</label><input id="p${i}" data-k="won" data-i="${i}" inputmode="numeric" value="${g.won?g.won.toLocaleString('ko-KR'):''}" placeholder="0"></div></div></div>`).join('')}</div>
   ${m!==S.admin?`<p class="mid">다 적었으면 ${esc(boss())}에게 묻어 달라고 하세요.</p>`:`<form class="sheet gold" id="sf"><div class="hd"><h2>묻기</h2><span>상금 합계 <b id="tot">${won(total(c))}</b></span></div><p>묻은 뒤에는 목표를 보기만 할 수 있습니다. 다짐은 여는 날까지 숨깁니다.</p>
@@ -228,15 +230,16 @@ const draw=top=>{let c=cap();if(S.view!=='home'&&!c)S.view='home';if(!S.fam.some
   if(top)scrollTo(0,0);save()};
 const doSeal=async(c,pw)=>{const people=S.fam.map(f=>{const d=mine(c,f.id);return{id:f.id,name:f.name,vows:said(d),goals:d.goals.filter(g=>g.t.trim())}});
   S.caps[S.caps.findIndex(x=>x.id===c.id)]={id:c.id,st:'sealed',title:c.title,openAt:c.openAt,sealedAt:S.today,pub:people.map(f=>({id:f.id,name:f.name,goals:f.goals})),box:await lockUp({people},pw)}};
-const go=(v,id)=>{asking=false;S.view=v;S.cur=id??S.cur;draw(true)};
+const go=(v,id)=>{asking=naming=false;S.view=v;S.cur=id??S.cur;draw(true)};
 const drop=()=>{snap();S.caps=S.caps.filter(c=>c.id!==S.cur);go('home');say('캡슐을 삭제했습니다.',true)};
 
 const acts={
   home:()=>go('home'),go:d=>go('cap',d.id),del:drop,ask:()=>{asking=!asking;draw();if(asking)$('pwd').focus()},
   new:()=>{const y=S.today.slice(0,4),c={id:uid(),st:'draft',title:'새 캡슐',openAt:S.today<y+'-12-31'?y+'-12-31':(+y+1)+'-12-31',by:{}};S.caps.push(c);go('cap',c.id)},
   who:d=>{S.who=d.id;draw()},
-  addfam:()=>{const f={id:uid(),name:'가족 '+(S.fam.length+1)};S.fam.push(f);S.who=f.id;draw();$('nm').select()},
-  delfam:()=>{snap();S.fam=S.fam.filter(f=>f.id!==S.who);draw();say('가족 명단에서 뺐습니다.',true)},
+  name:()=>{naming=true;draw(true)},
+  addfam:()=>{S.fam.push({id:uid(),name:''});draw();$('n'+(S.fam.length-1)).focus()},
+  delfam:d=>{const f=S.fam.find(f=>f.id===d.m);if(f.name.trim())snap();S.fam=S.fam.filter(x=>x!==f);draw();if(f.name.trim())say(f.name+' 이름을 뺐습니다.',true)},
   more:d=>{const l=mine(cap(),S.who)[d.k2];l.push(d.k2==='vows'?'':G());draw();$((d.k2==='vows'?'vow':'t')+(l.length-1)).focus()},
   less:d=>{const l=mine(cap(),S.who)[d.k2],x=l[l.length-1],had=typeof x==='string'?x.trim():x.t.trim()||x.cond.trim()||x.won;if(had)snap();l.pop();draw();if(had)say((d.k2==='vows'?'다짐':'목표')+' 하나를 지웠습니다.',true)},
   out:async()=>{try{await navigator.clipboard.writeText('CAPSULE1.'+b64(te.encode(JSON.stringify(cap()))));say('복사했습니다. 단톡방이나 메모에 붙여 두세요.')}catch{say('복사가 막혔습니다. 다시 눌러 주세요.')}},
@@ -245,13 +248,18 @@ const acts={
 app.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!busy)acts[b.dataset.act](b.dataset,b)});
 app.addEventListener('input',e=>{const d=e.target.dataset,v=e.target.value,c=cap();if(!d.k)return;
   if(d.k==='title')c.title=v;else if(d.k==='openAt'){if(v)c.openAt=v}
-  else if(d.k==='name'){S.fam.find(f=>f.id===S.who).name=v||'이름 없음';app.querySelector('.who [aria-pressed=true]').textContent=v||'이름 없음'}
+  else if(d.k==='name')S.fam.find(f=>f.id===d.m).name=v;
   else if(d.k==='vow')mine(c,S.who).vows[+d.i]=v;
   else{const g=mine(c,S.who).goals[+d.i];if(d.k==='won'){g.won=Math.min(1e8,+v.replace(/\D/g,'')||0);const t=$('tot');if(t)t.textContent=won(total(c))}else g[d.k]=v}
   save()});
 app.addEventListener('focusout',e=>{const d=e.target.dataset;if(d?.k==='won'){const n=+e.target.value.replace(/\D/g,'')||0;e.target.value=n?Math.min(1e8,n).toLocaleString('ko-KR'):''}});
 app.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;const c=cap(),id=e.target.id;
   const run=async(btn,er,txt,f)=>{const b=$(btn),old=b.textContent;$(er).textContent='';busy=true;b.disabled=true;b.textContent=txt;let m;try{m=await f()}catch{m='이 브라우저에서는 암호화를 쓸 수 없습니다.'}busy=false;if(m){$(er).textContent=m;b.disabled=false;b.textContent=old}};
+  if(id==='nf'){const no=m=>void($('nerr').textContent=m),wrote=f=>S.caps.some(c=>c.by?.[f.id]&&(said(c.by[f.id]).length||c.by[f.id].goals.length));
+    if(!S.fam.find(f=>f.id===S.admin).name.trim())return no('관리자 이름을 적어 주세요.');
+    if(S.fam.some(f=>!f.name.trim()&&wrote(f)))return no('이미 내용을 적은 사람의 이름이 비어 있습니다.');
+    const l=S.fam.map(f=>f.name.trim()).filter(Boolean);if(new Set(l).size<l.length)return no('같은 이름이 있습니다. 구분되게 적어 주세요.');
+    S.fam=S.fam.filter(f=>f.name.trim());S.fam.forEach(f=>f.name=f.name.trim());naming=false;return draw(true)}
   if(id==='sf'){const pw=$('pw1').value,m=wrong(c)||(prev()?(pw?'':'비번을 적어 주세요.'):pw.trim().length<4?'비번을 4자 이상 적어 주세요.':'');if(m)return void($('err').textContent=m);
     document.activeElement?.blur();run('sb','err','묻는 중',async()=>{const o=prev();if(o&&(await unlock(o.box,pw)).why?.startsWith('비번'))return '비번이 맞지 않습니다.';await Promise.all([doSeal(c,pw),bury(c)]);go('cap',c.id)})}
   if(id==='of')run('sb','err','여는 중',async()=>{const r=await unlock(c.box,$('pwo').value);if(r.why)return r.why;document.activeElement?.blur();await dig(c);r.data.people.forEach(fix);c.st='opened';c.data=r.data;c.judge={};go('cap',c.id)});
@@ -261,7 +269,10 @@ app.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;const 
       S.caps=S.caps.filter(x=>x.id!==n.id);S.caps.push({...n,st:'sealed'});go('cap',n.id);say('캡슐을 불러왔습니다.')}catch{er.textContent='백업 글이 아니거나 일부가 잘렸습니다.'}}});
 
 {let old;try{old=JSON.parse(localStorage.getItem(KEY))}catch{}
-S=old?.v===1?old:seed();if(S.who==null)S.who=S.fam[0].id;S.today=local();draw(S.view==='home')}
+S=old?.v===1?old:seed();if(S.who==null)S.who=S.fam[0].id;
+/* 예전 판의 기본 이름만 있고 아무것도 적지 않았다면 이름부터 새로 받는다 */
+if(S.fam.map(f=>f.name).join()==='아빠,엄마,첫째,둘째'&&S.caps.every(c=>c.st==='draft'&&Object.values(c.by).every(f=>!said(f).length&&!f.goals.length)))S.fam.forEach(f=>f.name='');
+S.today=local();draw(S.view==='home')}
 /* 화면을 켜 둔 채 날이 바뀌면 남은 날을 다시 센다. 입력 중에는 건드리지 않는다 */
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy&&S.today!==local()&&cap()?.st!=='draft')draw()});
 navigator.storage?.persist?.().catch(()=>{});
