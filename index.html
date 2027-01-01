@@ -124,6 +124,7 @@ summary{min-height:44px;display:flex;align-items:center;justify-content:center;c
 <main id="app"></main>
 
 <style>
+.net{position:fixed;top:0;left:0;right:0;z-index:6;padding:9px 16px;background:#a3200f;color:#fff;font-size:14px;text-align:center}.net[hidden]{display:none}
 .toast{position:fixed;left:20px;right:20px;bottom:calc(20px + env(safe-area-inset-bottom,0px) + var(--rev,0px));margin:auto;max-width:460px;background:#14232d;color:#fff;border-radius:26px;padding:6px 10px 6px 22px;min-height:52px;box-shadow:0 14px 40px rgba(5,20,30,.35);display:flex;justify-content:space-between;align-items:center;gap:12px;z-index:5}.toast[hidden],.toast button[hidden]{display:none}.toast button{color:#ffb08a;font-weight:650;min-height:44px;padding:0 12px;white-space:nowrap}
 /* 묻기와 열기 장면. 수평선(62%)에서 잘려 캡슐이 물 아래로 잠기는 것처럼 보인다 */
 .fx{position:fixed;inset:0;z-index:20;overflow:hidden;transition:opacity .7s}.fx.bye{opacity:0}
@@ -145,6 +146,7 @@ summary{min-height:44px;display:flex;align-items:center;justify-content:center;c
 .mote{position:fixed;z-index:21;border-radius:50%;pointer-events:none}.mote.pop{animation:pop .9s cubic-bezier(.1,.7,.3,1) both}@keyframes pop{to{transform:translate(var(--x),var(--y)) scale(.2);opacity:0}}
 .mote.rise{animation:rise linear both}@keyframes rise{0%{opacity:0}12%{opacity:1}100%{transform:translate(var(--x),-108vh);opacity:0}}
 </style>
+<p class="net" id="net" role="status" hidden>연결이 끊겼습니다. 적은 내용은 다시 연결되면 저장합니다.</p>
 <div class="toast" id="toast" role="status" hidden><span></span><button type="button" hidden>되돌리기</button></div>
 <script>
 {
@@ -164,8 +166,6 @@ const b64=b=>{let s='';for(const x of new Uint8Array(b))s+=String.fromCharCode(x
 const ub=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
 const kek=async(pw,salt)=>sub.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},await sub.importKey('raw',te.encode(pw.normalize('NFC')),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-const lockUp=async(obj,pw)=>{const raw=rnd(32),iv=rnd(12),salt=rnd(16),iv2=rnd(12),k=await sub.importKey('raw',raw,'AES-GCM',false,['encrypt']);
-  return{iv:b64(iv),ct:b64(await sub.encrypt({name:'AES-GCM',iv},k,te.encode(JSON.stringify(obj)))),pw:{salt:b64(salt),iv:b64(iv2),ct:b64(await sub.encrypt({name:'AES-GCM',iv:iv2},await kek(pw,salt),raw))}}};
 const unlock=async(box,pw)=>{let raw;try{raw=await sub.decrypt({name:'AES-GCM',iv:ub(box.pw.iv)},await kek(pw,ub(box.pw.salt)),ub(box.pw.ct))}catch{return{why:'비번이 맞지 않습니다.'}}
   try{const k=await sub.importKey('raw',raw,'AES-GCM',false,['decrypt']);return{data:JSON.parse(td.decode(await sub.decrypt({name:'AES-GCM',iv:ub(box.iv)},k,ub(box.ct))))}}catch{return{why:'저장된 내용이 훼손되어 열 수 없습니다.'}}};
 
@@ -187,14 +187,76 @@ const cap=()=>S.caps.find(c=>c.id===S.cur);
 const mine=(c,m)=>c.by[m]||(c.by[m]={goals:[]});
 const prize=c=>c.prize||(c.prize={by:'each',won:0});
 const total=c=>pay(prize(c),S.fam.map(f=>real(mine(c,f.id))));
-/* 비번은 관리자 한 사람만 쓴다. 이미 묻은 캡슐이 있으면 그 캡슐과 같은 비번이어야 한다 */
+/* 비번은 관리자 한 사람만 쓴다. 맞는지는 서버가 판정하고, 앱은 비번을 저장하지 않는다 */
 const boss=()=>S.fam.find(f=>f.id===S.admin)?.name.trim()||'관리자';
-const prev=()=>S.caps.filter(c=>c.box).sort((a,b)=>a.sealedAt<b.sealedAt?1:-1)[0];
+const prev=()=>S.has;
 const folk=c=>c.pub||c.people||[];
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
+/* ── 가족 공용 저장소(Firebase Realtime Database) ──
+   T 는 서버에 있는 그대로, S 는 화면용. 바뀐 자리만 골라 보내므로 여럿이 동시에 적어도 서로 덮어쓰지 않는다 */
+const DB='https://family-timecapsule-98ad8-default-rtdb.asia-southeast1.firebasedatabase.app',ROOMKEY='ftc-room',CACHE='ftc-cache';
+let ROOM='',T=null,base={},pt=0,sending=null,stale=false,off=false,es=null,ready=false,lastSt;
+const J=(v,d)=>{try{return JSON.parse(v)??d}catch{return d}};
+const build=t=>{t=t||{};const fam=Object.entries(t.fam||{}).map(([id,v])=>({id,...J(v,{n:'',i:99})})).sort((a,b)=>a.i-b.i).map(f=>({id:f.id,name:f.n}));
+  const caps=Object.entries(t.caps||{}).filter(([,c])=>c?.st).map(([id,c])=>{const o={id,st:c.st,title:c.title||'',openAt:c.openAt||local(),prize:J(c.prize,null)};
+    if(c.st==='draft'){o.prize=o.prize||{by:'each',won:0};o.by={};for(const m in c.by||{})o.by[m]={goals:J(c.by[m],[])}}
+    else{o.sealedAt=c.sealedAt;o.pub=J(c.pub,[]);if(!o.prize)delete o.prize;const v=t.open?.[id];if(v){o.st='opened';o.data={people:o.pub};o.judge={...v.j}}}
+    return o});
+  return{fam,admin:t.admin||fam[0]?.id,has:!!t.has,caps}};
+const flat=v=>{const o={};if(!v.fam.some(f=>f.name.trim()))return o;o.admin=v.admin;v.fam.forEach((f,i)=>o['fam/'+f.id]=JSON.stringify({n:f.name,i}));
+  for(const c of v.caps){const p='caps/'+c.id+'/';
+    if(c.st==='draft'){o[p+'st']='draft';o[p+'title']=c.title;o[p+'openAt']=c.openAt;o[p+'prize']=JSON.stringify(c.prize||{by:'each',won:0});for(const m in c.by)if(c.by[m].goals.length)o[p+'by/'+m]=JSON.stringify(c.by[m].goals)}
+    else if(c.st==='opened')for(const g in c.judge)if(c.judge[g]!=null)o['open/'+c.id+'/j/'+g]=c.judge[g]}
+  return o};
+const put=(t,path,v)=>{const p=path.split('/').filter(Boolean);if(!p.length)return v;t=t||{};let c=t;p.slice(0,-1).forEach(k=>{if(!c[k]||typeof c[k]!=='object')c[k]={};c=c[k]});if(v===null){delete c[p.at(-1)];/* 서버처럼 빈 가지는 함께 없앤다 */for(let n=p.length-1;n>0;n--){const q=p.slice(0,n-1).reduce((a,k)=>a[k],t);if(Object.keys(q[p[n-1]]).length)break;delete q[p[n-1]]}}else c[p.at(-1)]=v;return t};
+const diff=()=>{const a=flat(S),d={};for(const k in a)if(a[k]!==base[k])d[k]=a[k];for(const k in base)if(!(k in a))d[k]=null;return d};
+const adopt=()=>{/* 서버 내용에 아직 못 보낸 내 입력을 얹어 화면용 S 를 다시 만든다 */
+  const mineNow=ready?diff():{},before=S&&JSON.stringify([S.fam,S.caps,S.has]);base=flat(build(T));let t=structuredClone(T||{});for(const k in mineNow)t=put(t,k,mineNow[k]);const v=build(t);
+  if(!v.fam.length){const e=seed();v.fam=e.fam;v.admin=e.admin;if(!v.caps.length)v.caps=e.caps}
+  S={...S,...v};try{localStorage.setItem(CACHE,JSON.stringify({ROOM,T}))}catch{}
+  return before!==JSON.stringify([S.fam,S.caps,S.has])};
+const typing=()=>document.activeElement?.matches?.('#app input,#app textarea');
+const show=ch=>{if(!ch&&ready)return;if(busy||(typing()&&S.view!=='home'&&cap()?.st===lastSt))stale=true;else draw()};
+const link=v=>{if(off===v)return;off=v;$('net').hidden=!v};
+const save=()=>{if(!ready)return;clearTimeout(pt);pt=setTimeout(push,450)};
+const push=async keep=>{clearTimeout(pt);if(!ready)return;if(sending&&!keep)await sending;const d=diff();if(!Object.keys(d).length)return;
+  sending=(async()=>{try{const q=await fetch(`${DB}/rooms/${ROOM}.json`,{method:'PATCH',body:JSON.stringify(d),keepalive:!!keep});
+    if(q.ok){localStorage.removeItem('ftc-pend');for(const k in d)T=put(T,k,d[k]);base=flat(build(T));link(false)}
+    else if(q.status===401||q.status===403){base=flat(S);await pull(true);say('이미 묻혔거나 바뀐 캡슐이라 저장하지 못했습니다.')}else throw 0}catch{link(true);try{localStorage.setItem('ftc-pend',JSON.stringify({ROOM,d}))}catch{}clearTimeout(pt);pt=setTimeout(push,5000)}})();await sending;sending=null};
+const pull=async drop=>{const q=await fetch(`${DB}/rooms/${ROOM}.json`,{cache:'no-store'});if(!q.ok)throw Object.assign(Error(),{no:q.status===401||q.status===403});T=await q.json();if(drop)ready=false;const first=!ready;let ch=adopt();
+  const w=first&&!drop&&J(localStorage.getItem('ftc-pend'),null);if(w?.ROOM===ROOM){let t=structuredClone(T||{});for(const k in w.d)t=put(t,k,w.d[k]);S={...S,...build(t)};localStorage.removeItem('ftc-pend')}
+  ready=true;app.inert=false;link(false);if(first)draw(true);else show(ch||drop)};
+const listen=()=>{es?.close();es=new EventSource(`${DB}/rooms/${ROOM}.json`);
+  const on=e=>{const{path,data}=JSON.parse(e.data);if(e.type==='put')T=put(T,path,data);else for(const k in data)T=put(T,path+'/'+k,data[k]);const ch=adopt();ready=true;link(false);show(ch)};
+  es.addEventListener('put',on);es.addEventListener('patch',on);es.onerror=()=>{if(es.readyState===2)setTimeout(()=>!document.hidden&&listen(),4000)}};
+/* 비번이 필요한 일: 비번에서 만든 증표를 서버가 대조한다. 증표는 아무도 읽을 수 없는 자리에만 둔다 */
+const op=async(pw,d={})=>{const p=b64(await sub.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:te.encode('ftc:'+ROOM),iterations:600000},await sub.importKey('raw',te.encode(pw.normalize('NFC')),'PBKDF2',false,['deriveBits']),256));
+  const body={['keys/'+ROOM]:p,['ops/'+ROOM]:{p,t:{'.sv':'timestamp'}}};for(const k in d)body[`rooms/${ROOM}/${k}`]=d[k];
+  let q;try{q=await fetch(`${DB}/.json`,{method:'PATCH',body:JSON.stringify(body)})}catch{return '인터넷 연결을 확인해 주세요.'}
+  return q.ok?'':q.status===401||q.status===403?'no':'저장소가 응답하지 않습니다. 잠시 뒤 다시 해 주세요.'};
+const needPw=async pw=>{const e=await op(pw);return e==='no'?'비번이 맞지 않습니다.':e};
+const settle=d=>{for(const k in d)T=put(T,k,d[k]);adopt()};
+const record=c=>({st:'sealed',title:c.title,openAt:c.openAt,openTs:Date.parse(c.openAt+'T00:00:00+09:00'),sealedAt:c.sealedAt||S.today,...(c.prize?{prize:JSON.stringify(c.prize)}:{}),pub:JSON.stringify(c.pub)});
+/* 공용 저장소가 생기기 전에 이 기기에만 적어 둔 내용 */
+const old=()=>{if(localStorage.getItem('ftc-merged'))return null;const o=J(localStorage.getItem(KEY),null);if(o?.v!==1)return null;
+  for(const c of o.caps){if(c.by){const w=[...new Set(Object.values(c.by).flatMap(f=>(f.goals||[]).map(g=>g.won||0)).filter(Boolean))];if(!c.prize)c.prize={by:'each',won:w.length===1?w[0]:0};Object.values(c.by).forEach(f=>{fix(f);f.goals.forEach(g=>delete g.won)})}c.data?.people.forEach(fix)}
+  o.n=o.caps.reduce((a,c)=>a+(c.by?Object.values(c.by).reduce((x,f)=>x+real(f).length,0):0),0);o.done=o.caps.filter(c=>c.box&&!S.caps.some(x=>x.id===c.id&&x.st!=='draft'));return o.n||o.done.length?o:null};
+const merge=async(o,pw)=>{const add={};
+  for(const c of o.done){const u=await unlock(c.box,pw);if(u.why)return `"${c.title}" 캡슐: ${u.why}`;u.data.people.forEach(fix);const z={...c,pub:u.data.people,prize:u.data.prize||c.prize};add['caps/'+c.id]=record(z);
+    if(c.st==='opened'){add['open/'+c.id+'/at']={'.sv':'timestamp'};for(const g in c.judge||{})if(c.judge[g]!=null)add[`open/${c.id}/j/${g}`]=c.judge[g]}}
+  if(!S.fam.some(f=>f.name.trim())){S.fam=o.fam.filter(f=>f.name.trim()||o.caps.some(c=>c.by?.[f.id]&&real(c.by[f.id]).length));S.admin=o.admin;S.caps=S.caps.filter(c=>c.st!=='draft'||Object.values(c.by).some(f=>real(f).length))}
+  const id={};for(const f of o.fam){const k=f.name.trim(),m=k&&S.fam.find(x=>x.name.trim()===k);if(m)id[f.id]=m.id;else if(S.fam.some(x=>x.id===f.id&&x.name===f.name))id[f.id]=f.id;else if(k){const n={id:uid(),name:k};S.fam.push(n);id[f.id]=n.id}}
+  for(const c of o.caps.filter(c=>c.by&&Object.values(c.by).some(f=>real(f).length))){let t=S.caps.find(x=>x.st==='draft');
+    if(!t){t={id:uid(),st:'draft',title:c.title,openAt:c.openAt,prize:c.prize,by:{}};S.caps.push(t)}
+    if(!t.prize?.won&&c.prize?.won)t.prize=c.prize;
+    for(const m in c.by){const to=id[m];if(!to)continue;const l=(t.by[to]||(t.by[to]={goals:[]})).goals;for(const g of real(c.by[m]))if(!l.some(x=>x.t.trim()===g.t.trim()))l.push(G(g.t.trim()))}}
+  await push();if(off)return '인터넷 연결을 확인해 주세요.';
+  if(o.done.length){const e1=await needPw(pw);if(e1)return e1==='비번이 맞지 않습니다.'?'가족 저장소에 이미 정한 비번과 다릅니다.':e1;
+    const caps={},open={};for(const k in add)(k.startsWith('open/')?open:caps)[k]=add[k];const e2=await op(pw,{has:true,...caps});if(e2)return '묻은 캡슐을 옮기지 못했습니다.';
+    if(Object.keys(open).length){const e3=await op(pw,open);if(e3)return '열어 둔 캡슐의 판정을 옮기지 못했습니다.'}await pull()}
+  localStorage.setItem('ftc-merged','1');return''};
 const snap=()=>{undo=JSON.stringify(S)};
 let tt;const say=(m,u)=>{const t=$('toast');t.firstElementChild.textContent=m;t.lastElementChild.hidden=!u;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,u?7000:3200)};
-$('toast').lastElementChild.onclick=()=>{if(undo&&!busy){S=JSON.parse(undo);undo=null;asking=false;$('toast').hidden=true;draw()}};
+$('toast').lastElementChild.onclick=()=>{if(undo&&!busy){S={...JSON.parse(undo),has:S.has};undo=null;asking=false;$('toast').hidden=true;draw()}};
 
 /* ── 하늘과 장면: '동작 줄이기'를 켠 기기에서는 장면을 건너뛴다 ── */
 const still=matchMedia('(prefers-reduced-motion:reduce)'),R=(a,b)=>a+Math.random()*(b-a),many=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
@@ -223,7 +285,7 @@ const PIC=[[/줄넘기/i,'<path d="M12 14C0 46 48 46 36 14" fill="none" stroke="
 const art=t=>(PIC.find(([r])=>r.test(t))||[0,FLAG])[1],pic=t=>`<span class="pic" aria-hidden="true"><svg viewBox="0 0 48 48">${art(t)}</svg></span>`;
 /* 그해의 띠. 양 그림은 양의 해에만 나오고, 다른 해에는 캡슐이 산을 오른다 */
 const zodiac=y=>{const a=((y-4)%10+10)%10,b=((y-4)%12+12)%12;return{sheep:b===7,name:'갑을병정무기경신임계'[a]+'자축인묘진사오미신유술해'[b]+'년',ani:['푸른','붉은','황금','하얀','검은'][a>>1]+' '+['쥐','소','호랑이','토끼','용','뱀','말','양','원숭이','닭','개','돼지'][b]+'의 해'}};
-const yearOf=c=>+(c?.sealedAt||S.today).slice(0,4);
+const yearOf=c=>+(c?.sealedAt||S?.today||local()).slice(0,4);
 const trail=document.querySelector('.trail'),TL=trail.getTotalLength();
 const walk=t=>{const k=Math.min(1,Math.max(0,t))*TL,p=trail.getPointAtLength(k),q=trail.getPointAtLength(Math.min(TL,k+6)),o=trail.getPointAtLength(Math.max(0,k-6)),f=t>=1?1:q.x>=o.x?1:-1;$('walk').style.transform=`translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) scale(${1.08*f},1.08)`};
 const signs=c=>{const l=[];for(const f of c?(c.by?Object.values(c.by):folk(c)):[])for(const g of f.goals||[])if(g.t.trim()){const a=art(g.t);if(!l.includes(a))l.push(a)}
@@ -250,12 +312,14 @@ const capHTML=(c,tag='button',sm)=>{const on=c.st==='sealed'&&left(c)<=0,cls=c.s
   return `<${tag} class="cap ${cls}${sm?' sm':''}" ${tag==='button'?`type="button" data-act="go" data-id="${c.id}"`:''}><b>${esc(c.title||'이름 없는 캡슐')}</b><span class="big${cls==='sealed'?'':' k'}">${big}</span><small>${kd(c.openAt)}</small>${!sm&&rule(c.prize)?`<small class="pz">${rule(c.prize)}</small>`:''}</${tag}>`};
 /* 첫 화면에 크게 띄울 캡슐: 여는 날이 된 것, 쓰는 중, 가장 먼저 열릴 것, 열린 것 순 */
 const order=()=>{const k=c=>c.st==='sealed'?(left(c)<=0?0:2):c.st==='draft'?1:3;return[...S.caps].sort((a,b)=>k(a)-k(b)||num(a.openAt)-num(b.openAt))};
+const bring=()=>{const o=old();return o?`<section class="wrap"><form class="panel" id="mf"><h2>이 기기에만 있는 내용</h2><p class="m" style="margin-top:6px">${[o.n?`적어 둔 목표 ${o.n}개`:'',o.done.length?`묻은 캡슐 ${o.done.length}개`:''].filter(Boolean).join(', ')}를 가족 모두가 보는 캡슐로 옮깁니다. 이름이 같은 사람끼리 합칩니다.</p>${o.done.length?'<label for="mpw">묻을 때 쓴 비번</label><input id="mpw" type="password" autocomplete="off">':''}<p class="err" id="merr" role="alert"></p><div class="row"><button class="btn grow" id="mb">옮기기</button><button type="button" class="btn sub" data-act="skip">옮기지 않기</button></div></form></section>`:''};
+const door=m=>{app.inert=false;document.body.dataset.v='in';setSky(null);app.innerHTML=`<header class="wrap top"><h1>가족 타임캡슐</h1></header><div class="wrap inner"><form class="panel" id="kf"><h2>${m||'가족 링크로 열어 주세요'}</h2><p class="m" style="margin-top:6px">단톡방에 받은 링크를 누르거나, 아래에 붙여 넣으세요.</p><label for="kin">가족 링크</label><input id="kin" autocomplete="off" autocapitalize="off" spellcheck="false"><p class="err" id="kerr" role="alert"></p><button class="btn wide">들어가기</button></form></div>`};
 const home=()=>{const [h,...l]=order();
   return `<header class="wrap top"><h1>가족 타임캡슐</h1><p>${S.today.slice(0,4)} ${zodiac(+S.today.slice(0,4)).name}, ${zodiac(+S.today.slice(0,4)).ani}</p></header>
-  <section class="wrap hero">${h?capHTML(h):''}</section>
-  <section class="wrap after"><button type="button" class="btn" data-act="new">새 캡슐 만들기</button> <button type="button" class="btn sub" data-act="send">가족에게 보내기</button></section>
+  <section class="wrap hero">${h?capHTML(h):''}</section>${bring()}
+  <section class="wrap after"><button type="button" class="btn" data-act="new">새 캡슐 만들기</button></section>
   ${l.length?`<section class="wrap list">${l.map(c=>capHTML(c,'button',true)).join('')}</section>`:''}
-`};
+  <p class="mid" style="padding-bottom:34px"><button type="button" class="link" data-act="invite">가족에게 링크 보내기</button></p>`};
 
 const step=(k,n,t)=>`<div class="hd vh"><h3>${t}</h3><div class="step"><button type="button" data-act="less" data-k2="${k}" aria-label="${t} 줄이기" ${n?'':'disabled'}>−</button><b>${n}개</b><button type="button" data-act="more" data-k2="${k}" aria-label="${t} 늘리기" ${n<20?'':'disabled'}>+</button></div></div>`;
 const nm=f=>f.name.trim()||'이름 없음';
@@ -264,17 +328,17 @@ const draft=c=>{const m=S.who,d=mine(c,m);if(!S.fam.some(f=>f.name.trim()))namin
   <div class="panel"><div class="two s"><div><label for="ttl" style="margin-top:0">캡슐 이름</label><input id="ttl" data-k="title" value="${esc(c.title)}" maxlength="24"></div><div><label for="opn">여는 날</label><input id="opn" type="date" data-k="openAt" value="${c.openAt}"></div></div><hr>
   <div class="who" role="group" aria-label="가족">${S.fam.map(f=>`<button type="button" data-act="who" data-id="${f.id}" aria-pressed="${f.id===m}">${esc(nm(f))}</button>`).join('')}<button type="button" class="ren" data-act="name">이름 바꾸기</button></div>
   <div class="hd" style="margin-top:22px"><h2>${esc(nm(S.fam.find(f=>f.id===m)))}</h2>${m===S.admin?'<span class="m">관리자</span>':''}</div>
-  ${step('goals',d.goals.length,'목표')}${d.goals.map((g,i)=>`<div class="gl">${pic(g.t)}<input id="t${i}" class="vow" data-k="t" data-i="${i}" value="${esc(g.t)}" placeholder="예: 책 12권 읽기" aria-label="목표 ${i+1}" maxlength="100"></div>`).join('')||'<p class="m">+를 눌러 목표를 적으세요.</p>'}</div>
+  ${step('goals',d.goals.length,'목표')}${d.goals.map((g,i)=>`<div class="gl">${pic(g.t)}<input id="t${i}" class="vow" data-k="t" data-i="${i}" value="${esc(g.t)}" placeholder="예: 책 12권 읽기" aria-label="목표 ${i+1}" maxlength="100"></div>`).join('')||'<p class="m">+를 눌러 목표를 적으세요.</p>'}<button type="button" class="btn wide" data-act="keep">저장</button></div>
   ${m!==S.admin?`<p class="mid">${rule(prize(c))?`상금은 ${rule(c.prize)}입니다.<br>`:''}다 적었으면 ${esc(boss())}에게 묻어 달라고 하세요.</p>`:`<form class="panel" id="sf"><h2>상금</h2>
   <div class="who pick" role="group" aria-label="상금을 주는 기준">${Object.keys(RULE).map(k=>`<button type="button" data-act="by" data-v="${k}" aria-pressed="${prize(c).by===k}">${RULE[k][0]}</button>`).join('')}</div>
   <div class="amt"><label for="pz">달성 시</label><input id="pz" data-k="won" inputmode="numeric" value="${prize(c).won?prize(c).won.toLocaleString('ko-KR'):''}" placeholder="0" autocomplete="off"><span>원</span></div><p class="m" id="tot">${totline(c)}</p><hr>
-  <h2>묻기</h2><p class="m" style="margin-top:6px">묻은 뒤에는 목표와 상금을 보기만 할 수 있고, 고칠 수 없습니다.</p>
+  <h2>묻기</h2><p class="m" style="margin-top:6px">묻은 뒤에는 누구도 목표와 상금을 고칠 수 없고, 보기만 됩니다.</p>
   <label for="pw1">${esc(boss())} 비번${prev()?'':' 정하기 (4자 이상)'}</label><input id="pw1" type="${prev()?'password':'text'}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><p class="err" id="err" role="alert"></p><button class="btn wide" id="sb">묻기</button></form>
-  <p class="mid"><button type="button" class="link" data-act="del">캡슐 삭제</button></p>`}<p class="mid"><button type="button" class="btn sub" data-act="send">가족에게 보내기</button></p></div>`};
+  <p class="mid"><button type="button" class="link" data-act="del">캡슐 삭제</button></p>`}</div>`};
 const totline=c=>prize(c).won?`모두 달성하면 총 ${won(total(c))}`:'비워 두면 상금 없이 묻습니다.';
 const wrong=c=>{if(!c.title.trim())return '캡슐 이름을 적어 주세요.';if(left(c)<=0)return '여는 날을 오늘보다 뒤로 정해 주세요.';return S.fam.some(f=>real(mine(c,f.id)).length)?'':'목표를 하나 이상 적어 주세요.'};
 
-const tail=c=>`${asking?`<form class="panel" id="df"><h2>캡슐 삭제</h2><p class="m">적어 둔 목표가 모두 사라집니다.</p><label for="pwd">${esc(boss())} 비번</label><input id="pwd" type="password" autocomplete="off"><p class="err" id="derr" role="alert"></p><div class="row"><button class="btn red grow" id="db">삭제</button><button type="button" class="btn sub" data-act="ask">취소</button></div></form>`:`<p class="mid"><button type="button" class="btn sub" data-act="send">가족에게 보내기</button></p><p class="mid"><button type="button" class="link" data-act="ask">캡슐 삭제</button></p>`}</div>`;
+const tail=c=>`${asking?`<form class="panel" id="df"><h2>캡슐 삭제</h2><p class="m">적어 둔 목표가 모든 가족의 화면에서 사라지고, 되돌릴 수 없습니다.</p><label for="pwd">${esc(boss())} 비번</label><input id="pwd" type="password" autocomplete="off"><p class="err" id="derr" role="alert"></p><div class="row"><button class="btn red grow" id="db">삭제</button><button type="button" class="btn sub" data-act="ask">취소</button></div></form>`:`<p class="mid"><button type="button" class="link" data-act="ask">캡슐 삭제</button></p>`}</div>`;
 const sealed=c=>`<div class="wrap inner"><button type="button" class="back" data-act="home">← 처음으로</button>${capHTML(c,'div')}
   ${left(c)<=0?`<form class="panel" id="of"><h2>오늘 여는 날입니다</h2><label for="pwo">${esc(boss())} 비번</label><input id="pwo" type="password" autocomplete="off"><p class="err" id="err" role="alert"></p><button class="btn wide" id="sb">열기</button></form>`:''}
   <div class="panel"><h2>목표</h2>${folk(c).map(f=>(f.goals||[]).length?`<h3 class="p">${esc(f.name)}</h3>${f.goals.map(g=>`<div class="ln"><span class="gl" style="margin:0">${pic(g.t)}<span class="w">${esc(g.t)}${g.cond?`<br><span class="m">${esc(g.cond)}</span>`:''}</span></span>${g.won?`<span class="won">${won(g.won)}</span>`:''}</div>`).join('')}`:'').join('')||'<p class="m">적어 둔 목표가 없습니다.</p>'}</div>${tail(c)}`;
@@ -289,96 +353,67 @@ const opened=c=>`<div class="wrap inner"><button type="button" class="back" data
   ${f.goals.map(g=>{const j=c.judge[g.id];return `<div class="goal"><div class="gl" style="margin:0">${pic(g.t)}<p class="w">${esc(g.t)}</p></div><div class="jd"><button type="button" class="y" aria-pressed="${j===true}" data-act="judge" data-g="${g.id}" data-v="1">달성</button><button type="button" class="n" aria-pressed="${j===false}" data-act="judge" data-g="${g.id}" data-v="0">미달성</button></div></div>`}).join('')}</div>`).join('')}${tail(c)}`;
 
 const draw=top=>{let c=cap();if(S.view!=='home'&&!c)S.view='home';if(!S.fam.some(f=>f.id===S.who))S.who=S.fam[0].id;
-  S.today=local();document.body.dataset.v=S.view==='home'?'home':'in';setSky(S.view==='home'?order()[0]:c);
+  S.today=local();document.body.dataset.v=S.view==='home'?'home':'in';lastSt=cap()?.st;setSky(S.view==='home'?order()[0]:c);
   app.innerHTML=S.view==='home'?home():c.st==='draft'?draft(c):c.st==='sealed'?sealed(c):opened(c);
   if(top)scrollTo(0,0);save()};
-const doSeal=async(c,pw)=>{const people=S.fam.map(f=>({id:f.id,name:f.name,goals:real(mine(c,f.id)).map(g=>({id:g.id,t:g.t.trim()}))})),p={...prize(c)};
-  S.caps[S.caps.findIndex(x=>x.id===c.id)]={id:c.id,st:'sealed',title:c.title,openAt:c.openAt,sealedAt:S.today,prize:p,pub:people,box:await lockUp({people,prize:p},pw)}};
+const doSeal=async(c,pw)=>{await push();const w=await needPw(pw);if(w)return w;
+  const pub=S.fam.map(f=>({id:f.id,name:f.name,goals:real(mine(c,f.id)).map(g=>({id:g.id,t:g.t.trim()}))})),d={['caps/'+c.id]:record({...c,prize:{...prize(c)},pub,sealedAt:S.today}),has:true},e=await op(pw,d);
+  if(e)return e==='no'?'묻지 못했습니다. 다른 기기에서 이미 묻었는지 확인해 주세요.':e;await bury(c);settle(d);go('cap',c.id)};
+const doOpen=async(c,pw)=>{const w=await needPw(pw);if(w)return w;const e=await op(pw,{[`open/${c.id}/at`]:{'.sv':'timestamp'}});
+  if(e)return e==='no'?'아직 여는 날이 아닙니다. 휴대폰이 아니라 서버 시각으로 확인합니다.':e;await dig(c);settle({[`open/${c.id}/at`]:Date.now()});go('cap',c.id)};
+const doDrop=async(c,pw)=>{const w=await needPw(pw);if(w)return w;const d={['caps/'+c.id]:null,['open/'+c.id]:null},e=await op(pw,d);if(e)return e==='no'?'삭제하지 못했습니다.':e;settle(d);go('home');say('캡슐을 삭제했습니다.')};
 const go=(v,id)=>{asking=naming=false;S.view=v;S.cur=id??S.cur;draw(true)};
 const drop=()=>{snap();S.caps=S.caps.filter(c=>c.id!==S.cur);go('home');say('캡슐을 삭제했습니다.',true)};
 
-/* ── 가족에게 보내기: 캡슐 내용을 주소의 # 뒤에 담는다. # 뒤는 서버로 전송되지 않는다 ── */
-const pipe=async(b,S2)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new S2('deflate-raw'))).arrayBuffer());
-const pack=async c=>{const o={id:c.id,st:c.st,title:c.title,openAt:c.openAt,prize:c.prize};
-  if(c.st==='draft'){o.fam=S.fam;o.by=c.by}else Object.assign(o,{sealedAt:c.sealedAt,box:c.box,pub:c.data?.people||c.pub,judge:c.judge});
-  const raw=te.encode(JSON.stringify(o)),z=window.CompressionStream;return(z?'z':'r')+b64(z?await pipe(raw,z):raw).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
-const ID=/^\w{1,16}$/,DAY=/^\d{4}-\d\d-\d\d$/,txt=(v,n)=>String(v??'').slice(0,n);
-const cleanGoals=l=>(Array.isArray(l)?l:[]).filter(g=>ID.test(g?.id)).slice(0,40).map(g=>({id:g.id,t:txt(g.t,200),...(g.cond?{cond:txt(g.cond,120)}:{}),...(+g.won?{won:+g.won}:{})}));
-const unpack=async h=>{const b=ub(h.slice(1).replace(/-/g,'+').replace(/_/g,'/')),o=JSON.parse(td.decode(h[0]==='z'?await pipe(b,DecompressionStream):b));
-  if(!ID.test(o.id)||!DAY.test(o.openAt)||!['draft','sealed','opened'].includes(o.st))throw 0;
-  const c={id:o.id,st:o.st,title:txt(o.title,40),openAt:o.openAt};if(o.prize&&RULE[o.prize.by])c.prize={by:o.prize.by,won:+o.prize.won||0};
-  if(c.st==='draft'){c.fam=(o.fam||[]).filter(f=>ID.test(f?.id)).map(f=>({id:f.id,name:txt(f.name,10)}));c.by={};for(const m in o.by||{})if(ID.test(m))c.by[m]={goals:cleanGoals(o.by[m].goals)};c.prize=c.prize||{by:'each',won:0};return c}
-  if(!DAY.test(o.sealedAt)||!o.box?.pw)throw 0;c.sealedAt=o.sealedAt;c.box=o.box;c.pub=(o.pub||[]).filter(f=>ID.test(f?.id)).map(f=>({id:f.id,name:txt(f.name,10),...(f.letter?{letter:txt(f.letter,2000)}:{}),goals:cleanGoals(f.goals)}));
-  if(c.st==='opened'){c.data={people:c.pub};c.judge={};for(const g in o.judge||{})if(ID.test(g)&&typeof o.judge[g]==='boolean')c.judge[g]=o.judge[g]}return c};
-const wroteIn=c=>Object.values(c.by||{}).some(f=>real(f).length);
-const receive=async()=>{const h=location.hash.match(/^#c=(.+)/)?.[1];if(!h||busy)return;history.replaceState(null,'',location.pathname+location.search);
-  let c;try{c=await unpack(h)}catch{return say('링크가 잘렸습니다. 다시 보내 달라고 하세요.')}
-  snap();let to=c.id;
-  if(c.st!=='draft'){const same=S.caps.find(x=>x.box?.ct===c.box.ct);
-    if(same){if(c.st==='opened'){same.st='opened';same.data=c.data;same.judge={...same.judge,...c.judge}}to=same.id}
-    else{const has=new Set(c.pub.flatMap(f=>f.goals.map(g=>g.t.trim())));
-      /* 같은 내용으로 쓰던 초안은 묻힌 것으로 바꾸고, 따로 적은 목표가 있으면 초안을 남긴다 */
-      S.caps=S.caps.filter(x=>x.st!=='draft'||Object.values(x.by).some(f=>real(f).some(g=>!has.has(g.t.trim()))));
-      if(S.caps.some(x=>x.id===c.id))c.id=uid();to=c.id;S.caps.push(c)}
-    if(!S.fam.some(f=>f.name.trim())&&c.pub.length){S.fam=c.pub.map(f=>({id:f.id,name:f.name}));S.admin=S.fam[0].id}}
-  else{if(!S.fam.some(f=>f.name.trim())){S.fam=c.fam.map(f=>({...f}));S.admin=S.fam[0]?.id||'a';if(!S.fam.length)S.fam=seed().fam}
-    const id={};for(const f of c.fam){const k=f.name.trim(),m=k&&S.fam.find(x=>x.name.trim()===k);if(m)id[f.id]=m.id;else if(k){const n={id:S.fam.some(x=>x.id===f.id)?uid():f.id,name:k};S.fam.push(n);id[f.id]=n.id}}
-    let t=S.caps.find(x=>x.st==='draft'&&x.id===c.id)||S.caps.find(x=>x.st==='draft'&&x.title===c.title);
-    if(!t){t={id:S.caps.some(x=>x.id===c.id)?uid():c.id,st:'draft',title:c.title,openAt:c.openAt,prize:c.prize,by:{}};S.caps.push(t)}
-    else if(!wroteIn(t)){t.title=c.title;t.openAt=c.openAt}
-    if(c.prize.won&&!prize(t).won)t.prize=c.prize;
-    for(const m in c.by){if(!id[m])continue;const l=mine(t,id[m]).goals;for(const g of real(c.by[m])){const e=l.find(x=>x.id===g.id);if(e)e.t=g.t;else if(!l.some(x=>x.t.trim()===g.t.trim()))l.push({id:g.id,t:g.t})}}
-    to=t.id}
-  go('cap',to);say('받은 내용을 불러왔습니다.',true)};
-addEventListener('hashchange',receive);
-
 const acts={
-  send:async()=>{const c=S.view==='home'?order()[0]:cap();if(!c)return;if(c.st==='draft'&&!wroteIn(c))return say('목표를 먼저 적어 주세요.');const url=location.origin+location.pathname+'#c='+await pack(c);
-    if(navigator.share)try{await navigator.share({title:'가족 타임캡슐',url});return}catch(e){if(e.name==='AbortError')return}
-    try{await navigator.clipboard.writeText(url);say('링크를 복사했습니다. 가족 단톡방에 붙여 넣으세요.')}catch{say('복사가 막혔습니다. 다시 눌러 주세요.')}},
+  keep:async()=>{document.activeElement?.blur();if(!ready)return say('연결 중입니다. 잠시 뒤 다시 눌러 주세요.');await push();const left=Object.keys(diff()).length;say(off||left?'아직 저장하지 못했습니다. 인터넷 연결을 확인해 주세요.':'저장했습니다. 가족 모두에게 보입니다.')},
   home:()=>go('home'),go:d=>go('cap',d.id),del:drop,ask:()=>{asking=!asking;draw();if(asking)$('pwd').focus()},
   new:()=>{const y=S.today.slice(0,4),c={id:uid(),st:'draft',title:'새 캡슐',openAt:S.today<y+'-12-31'?y+'-12-31':(+y+1)+'-12-31',by:{}};S.caps.push(c);go('cap',c.id)},
-  who:d=>{S.who=d.id;draw()},
+  who:d=>{S.who=d.id;try{localStorage.setItem('ftc-who',d.id)}catch{}draw()},
   name:()=>{naming=true;draw(true)},
   addfam:()=>{S.fam.push({id:uid(),name:''});draw();$('n'+(S.fam.length-1)).focus()},
   delfam:d=>{const f=S.fam.find(f=>f.id===d.m);if(f.name.trim())snap();S.fam=S.fam.filter(x=>x!==f);draw();if(f.name.trim())say(f.name+' 이름을 뺐습니다.',true)},
   more:()=>{const l=mine(cap(),S.who).goals;l.push(G());draw();$('t'+(l.length-1)).focus()},
   less:()=>{const l=mine(cap(),S.who).goals,had=l[l.length-1].t.trim();if(had)snap();l.pop();draw();if(had)say('목표 하나를 지웠습니다.',true)},
   by:d=>{prize(cap()).by=d.v;draw()},
+  invite:async()=>{const url=location.href;if(navigator.share)try{await navigator.share({title:'가족 타임캡슐',url});return}catch(e){if(e.name==='AbortError')return}
+    try{await navigator.clipboard.writeText(url);say('링크를 복사했습니다. 가족 단톡방에만 붙여 넣으세요.')}catch{say('복사가 막혔습니다. 주소창의 주소를 보내 주세요.')}},
+  skip:()=>{localStorage.setItem('ftc-merged','1');draw()},
   judge:(d,b)=>{const c=cap(),v=d.v==='1',was=all(c),had=rest(c),q=b.getBoundingClientRect();c.judge[d.g]=c.judge[d.g]===v?null:v;draw();roll(was,all(c));if(c.judge[d.g]===true)spark(q.left+q.width/2,q.top+q.height/2);if(had&&!rest(c)&&all(c))lights()}
 };
-app.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!busy)acts[b.dataset.act](b.dataset,b)});
-app.addEventListener('input',e=>{const d=e.target.dataset,v=e.target.value,c=cap();if(!d.k)return;
+app.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!busy&&S)acts[b.dataset.act](b.dataset,b)});
+app.addEventListener('input',e=>{if(!S)return;const d=e.target.dataset,v=e.target.value,c=cap();if(!d.k)return;
   if(d.k==='title')c.title=v;else if(d.k==='openAt'){if(v)c.openAt=v}
   else if(d.k==='name')S.fam.find(f=>f.id===d.m).name=v;
   else if(d.k==='won'){prize(c).won=Math.min(1e8,+v.replace(/\D/g,'')||0);$('tot').textContent=totline(c)}
   else if(d.k==='t'){mine(c,S.who).goals[+d.i].t=v;const q=e.target.previousElementSibling.firstElementChild,a=art(v);if(q.dataset.a!==a){q.innerHTML=a;q.dataset.a=a}signs(c)}
   save()});
-app.addEventListener('focusout',e=>{const d=e.target.dataset;if(d?.k==='won'){const n=+e.target.value.replace(/\D/g,'')||0;e.target.value=n?Math.min(1e8,n).toLocaleString('ko-KR'):''}});
-app.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;const c=cap(),id=e.target.id;
-  const run=async(btn,er,txt,f)=>{const b=$(btn),old=b.textContent;$(er).textContent='';busy=true;b.disabled=true;b.textContent=txt;let m;try{m=await f()}catch{m='이 브라우저에서는 암호화를 쓸 수 없습니다.'}busy=false;if(m){$(er).textContent=m;b.disabled=false;b.textContent=old}};
+app.addEventListener('focusout',e=>{setTimeout(()=>{if(stale&&!busy&&!typing()){stale=false;draw()}},120);const d=e.target.dataset;if(d?.k==='won'){const n=+e.target.value.replace(/\D/g,'')||0;e.target.value=n?Math.min(1e8,n).toLocaleString('ko-KR'):''}});
+app.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;const id=e.target.id;
+  if(id==='kf'){const k=$('kin').value.match(/[\w-]{20,}$/)?.[0];if(!k)return void($('kerr').textContent='링크 끝까지 붙여 넣어 주세요.');location.hash=k;return enter()}
+  const c=cap();
+  const run=async(btn,er,txt,f)=>{const b=$(btn),old=b.textContent;$(er).textContent='';busy=true;b.disabled=true;b.textContent=txt;let m;try{m=await f()}catch{m='처리하지 못했습니다. 잠시 뒤 다시 해 주세요.'}busy=false;if(m){$(er).textContent=m;b.disabled=false;b.textContent=old}};
   if(id==='nf'){const no=m=>void($('nerr').textContent=m),wrote=f=>S.caps.some(c=>c.by?.[f.id]&&real(c.by[f.id]).length);
     if(!S.fam.find(f=>f.id===S.admin).name.trim())return no('관리자 이름을 적어 주세요.');
     if(S.fam.some(f=>!f.name.trim()&&wrote(f)))return no('이미 내용을 적은 사람의 이름이 비어 있습니다.');
     const l=S.fam.map(f=>f.name.trim()).filter(Boolean);if(new Set(l).size<l.length)return no('같은 이름이 있습니다. 구분되게 적어 주세요.');
     S.fam=S.fam.filter(f=>f.name.trim());S.fam.forEach(f=>f.name=f.name.trim());naming=false;return draw(true)}
   if(id==='sf'){const pw=$('pw1').value,m=wrong(c)||(prev()?(pw?'':'비번을 적어 주세요.'):pw.trim().length<4?'비번을 4자 이상 적어 주세요.':'');if(m)return void($('err').textContent=m);
-    document.activeElement?.blur();run('sb','err','묻는 중',async()=>{const o=prev();if(o&&(await unlock(o.box,pw)).why?.startsWith('비번'))return '비번이 맞지 않습니다.';await Promise.all([doSeal(c,pw),bury(c)]);go('cap',c.id)})}
-  if(id==='of')run('sb','err','여는 중',async()=>{const r=await unlock(c.box,$('pwo').value);if(r.why)return r.why;document.activeElement?.blur();await dig(c);r.data.people.forEach(fix);c.st='opened';c.data=r.data;if(r.data.prize)c.prize=r.data.prize;else delete c.prize;c.judge={};go('cap',c.id)});
-  if(id==='df')run('db','derr','확인 중',async()=>{const r=await unlock(c.box,$('pwd').value);if(r.why?.startsWith('비번'))return r.why;drop()});
+    document.activeElement?.blur();run('sb','err','묻는 중',()=>doSeal(c,pw))}
+  if(id==='of'){const pw=$('pwo').value;document.activeElement?.blur();run('sb','err','여는 중',()=>doOpen(c,pw))}
+  if(id==='df')run('db','derr','확인 중',()=>doDrop(c,$('pwd').value));
+  if(id==='mf'){const o=old(),pw=$('mpw')?.value||'';run('mb','merr','옮기는 중',async()=>{const m=await merge(o,pw);if(!m){go('home');say('가족 캡슐로 옮겼습니다.')}return m})}
 });
 
-{let old;try{old=JSON.parse(localStorage.getItem(KEY))}catch{}
-S=old?.v===1?old:seed();
-for(const c of S.caps){if(c.by){const w=[...new Set(Object.values(c.by).flatMap(f=>(f.goals||[]).map(g=>g.won||0)).filter(Boolean))];if(!c.prize)c.prize={by:'each',won:w.length===1?w[0]:0};
-  Object.values(c.by).forEach(f=>{fix(f);f.goals.forEach(g=>delete g.won)})}c.data?.people.forEach(fix)}
-if(S.who==null)S.who=S.fam[0].id;
-/* 예전 판의 기본 이름만 있고 아무것도 적지 않았다면 이름부터 새로 받는다 */
-if(S.fam.map(f=>f.name).join()==='아빠,엄마,첫째,둘째'&&S.caps.every(c=>c.st==='draft'&&Object.values(c.by).every(f=>!f.goals.length)))S.fam.forEach(f=>f.name='');
-S.today=local();draw(S.view==='home');receive()}
-/* 화면을 켜 둔 채 날이 바뀌면 남은 날을 다시 센다. 입력 중에는 건드리지 않는다 */
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy&&S.today!==local()&&cap()?.st!=='draft')draw()});
-navigator.storage?.persist?.().catch(()=>{});
+/* 주소 끝의 가족 열쇠로 들어간다. 한 번 들어오면 기억해 두고 주소에도 남겨, 홈 화면에 추가해도 이어진다 */
+const enter=async()=>{let k=location.hash.slice(1);const kept=localStorage.getItem(ROOMKEY);if(!/^[\w-]{20,}$/.test(k))k=kept||'';if(!k)return door();
+  if(location.hash.slice(1)!==k)history.replaceState(null,'','#'+k);ROOM=k;ready=false;S={v:1,today:local(),view:'home',cur:null,who:localStorage.getItem('ftc-who')||'a'};
+  const c=J(localStorage.getItem(CACHE),null);app.inert=true;if(c?.ROOM===k&&c.T){T=c.T;adopt();draw(true)}else app.innerHTML='<header class="wrap top"><h1>가족 타임캡슐</h1><p>불러오는 중입니다</p></header>';
+  try{await pull();localStorage.setItem(ROOMKEY,k);listen()}catch(e){if(e.no){localStorage.removeItem(ROOMKEY);localStorage.removeItem(CACHE);history.replaceState(null,'',location.pathname);S=null;return door('링크가 맞지 않습니다')}link(true);setTimeout(enter,5000)}};
+enter();
+addEventListener('hashchange',()=>{if(location.hash.slice(1)!==ROOM)enter()});
+addEventListener('online',()=>ROOM&&pull().then(listen).catch(()=>{}));
+document.addEventListener('visibilitychange',()=>{if(!ROOM||!S)return;if(document.hidden)push(true);else pull().then(listen).catch(()=>link(true))});
 }
 </script>
 </body>
