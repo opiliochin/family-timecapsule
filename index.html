@@ -253,9 +253,9 @@ const order=()=>{const k=c=>c.st==='sealed'?(left(c)<=0?0:2):c.st==='draft'?1:3;
 const home=()=>{const [h,...l]=order();
   return `<header class="wrap top"><h1>가족 타임캡슐</h1><p>${S.today.slice(0,4)} ${zodiac(+S.today.slice(0,4)).name}, ${zodiac(+S.today.slice(0,4)).ani}</p></header>
   <section class="wrap hero">${h?capHTML(h):''}</section>
-  <section class="wrap after"><button type="button" class="btn" data-act="new">새 캡슐 만들기</button></section>
+  <section class="wrap after"><button type="button" class="btn" data-act="new">새 캡슐 만들기</button> <button type="button" class="btn sub" data-act="send">가족에게 보내기</button></section>
   ${l.length?`<section class="wrap list">${l.map(c=>capHTML(c,'button',true)).join('')}</section>`:''}
-  <section class="wrap" style="padding-bottom:34px"><details><summary>백업에서 불러오기</summary><form class="panel" id="imp"><label for="icode" style="margin-top:0">복사해 둔 백업 글</label><textarea id="icode"></textarea><p class="err" id="ierr" role="alert"></p><button class="btn wide">불러오기</button></form></details></section>`};
+`};
 
 const step=(k,n,t)=>`<div class="hd vh"><h3>${t}</h3><div class="step"><button type="button" data-act="less" data-k2="${k}" aria-label="${t} 줄이기" ${n?'':'disabled'}>−</button><b>${n}개</b><button type="button" data-act="more" data-k2="${k}" aria-label="${t} 늘리기" ${n<20?'':'disabled'}>+</button></div></div>`;
 const nm=f=>f.name.trim()||'이름 없음';
@@ -270,11 +270,11 @@ const draft=c=>{const m=S.who,d=mine(c,m);if(!S.fam.some(f=>f.name.trim()))namin
   <div class="amt"><label for="pz">달성 시</label><input id="pz" data-k="won" inputmode="numeric" value="${prize(c).won?prize(c).won.toLocaleString('ko-KR'):''}" placeholder="0" autocomplete="off"><span>원</span></div><p class="m" id="tot">${totline(c)}</p><hr>
   <h2>묻기</h2><p class="m" style="margin-top:6px">묻은 뒤에는 목표와 상금을 보기만 할 수 있고, 고칠 수 없습니다.</p>
   <label for="pw1">${esc(boss())} 비번${prev()?'':' 정하기 (4자 이상)'}</label><input id="pw1" type="${prev()?'password':'text'}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><p class="err" id="err" role="alert"></p><button class="btn wide" id="sb">묻기</button></form>
-  <p class="mid"><button type="button" class="link" data-act="del">캡슐 삭제</button></p>`}</div>`};
+  <p class="mid"><button type="button" class="link" data-act="del">캡슐 삭제</button></p>`}<p class="mid"><button type="button" class="btn sub" data-act="send">가족에게 보내기</button></p></div>`};
 const totline=c=>prize(c).won?`모두 달성하면 총 ${won(total(c))}`:'비워 두면 상금 없이 묻습니다.';
 const wrong=c=>{if(!c.title.trim())return '캡슐 이름을 적어 주세요.';if(left(c)<=0)return '여는 날을 오늘보다 뒤로 정해 주세요.';return S.fam.some(f=>real(mine(c,f.id)).length)?'':'목표를 하나 이상 적어 주세요.'};
 
-const tail=c=>`${asking?`<form class="panel" id="df"><h2>캡슐 삭제</h2><p class="m">적어 둔 목표가 모두 사라집니다.</p><label for="pwd">${esc(boss())} 비번</label><input id="pwd" type="password" autocomplete="off"><p class="err" id="derr" role="alert"></p><div class="row"><button class="btn red grow" id="db">삭제</button><button type="button" class="btn sub" data-act="ask">취소</button></div></form>`:`<p class="mid">${c.st==='sealed'?'<button type="button" class="link" data-act="out">백업 복사</button>':''}<button type="button" class="link" data-act="ask">캡슐 삭제</button></p>`}</div>`;
+const tail=c=>`${asking?`<form class="panel" id="df"><h2>캡슐 삭제</h2><p class="m">적어 둔 목표가 모두 사라집니다.</p><label for="pwd">${esc(boss())} 비번</label><input id="pwd" type="password" autocomplete="off"><p class="err" id="derr" role="alert"></p><div class="row"><button class="btn red grow" id="db">삭제</button><button type="button" class="btn sub" data-act="ask">취소</button></div></form>`:`<p class="mid"><button type="button" class="btn sub" data-act="send">가족에게 보내기</button></p><p class="mid"><button type="button" class="link" data-act="ask">캡슐 삭제</button></p>`}</div>`;
 const sealed=c=>`<div class="wrap inner"><button type="button" class="back" data-act="home">← 처음으로</button>${capHTML(c,'div')}
   ${left(c)<=0?`<form class="panel" id="of"><h2>오늘 여는 날입니다</h2><label for="pwo">${esc(boss())} 비번</label><input id="pwo" type="password" autocomplete="off"><p class="err" id="err" role="alert"></p><button class="btn wide" id="sb">열기</button></form>`:''}
   <div class="panel"><h2>목표</h2>${folk(c).map(f=>(f.goals||[]).length?`<h3 class="p">${esc(f.name)}</h3>${f.goals.map(g=>`<div class="ln"><span class="gl" style="margin:0">${pic(g.t)}<span class="w">${esc(g.t)}${g.cond?`<br><span class="m">${esc(g.cond)}</span>`:''}</span></span>${g.won?`<span class="won">${won(g.won)}</span>`:''}</div>`).join('')}`:'').join('')||'<p class="m">적어 둔 목표가 없습니다.</p>'}</div>${tail(c)}`;
@@ -297,7 +297,45 @@ const doSeal=async(c,pw)=>{const people=S.fam.map(f=>({id:f.id,name:f.name,goals
 const go=(v,id)=>{asking=naming=false;S.view=v;S.cur=id??S.cur;draw(true)};
 const drop=()=>{snap();S.caps=S.caps.filter(c=>c.id!==S.cur);go('home');say('캡슐을 삭제했습니다.',true)};
 
+/* ── 가족에게 보내기: 캡슐 내용을 주소의 # 뒤에 담는다. # 뒤는 서버로 전송되지 않는다 ── */
+const pipe=async(b,S2)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new S2('deflate-raw'))).arrayBuffer());
+const pack=async c=>{const o={id:c.id,st:c.st,title:c.title,openAt:c.openAt,prize:c.prize};
+  if(c.st==='draft'){o.fam=S.fam;o.by=c.by}else Object.assign(o,{sealedAt:c.sealedAt,box:c.box,pub:c.data?.people||c.pub,judge:c.judge});
+  const raw=te.encode(JSON.stringify(o)),z=window.CompressionStream;return(z?'z':'r')+b64(z?await pipe(raw,z):raw).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const ID=/^\w{1,16}$/,DAY=/^\d{4}-\d\d-\d\d$/,txt=(v,n)=>String(v??'').slice(0,n);
+const cleanGoals=l=>(Array.isArray(l)?l:[]).filter(g=>ID.test(g?.id)).slice(0,40).map(g=>({id:g.id,t:txt(g.t,200),...(g.cond?{cond:txt(g.cond,120)}:{}),...(+g.won?{won:+g.won}:{})}));
+const unpack=async h=>{const b=ub(h.slice(1).replace(/-/g,'+').replace(/_/g,'/')),o=JSON.parse(td.decode(h[0]==='z'?await pipe(b,DecompressionStream):b));
+  if(!ID.test(o.id)||!DAY.test(o.openAt)||!['draft','sealed','opened'].includes(o.st))throw 0;
+  const c={id:o.id,st:o.st,title:txt(o.title,40),openAt:o.openAt};if(o.prize&&RULE[o.prize.by])c.prize={by:o.prize.by,won:+o.prize.won||0};
+  if(c.st==='draft'){c.fam=(o.fam||[]).filter(f=>ID.test(f?.id)).map(f=>({id:f.id,name:txt(f.name,10)}));c.by={};for(const m in o.by||{})if(ID.test(m))c.by[m]={goals:cleanGoals(o.by[m].goals)};c.prize=c.prize||{by:'each',won:0};return c}
+  if(!DAY.test(o.sealedAt)||!o.box?.pw)throw 0;c.sealedAt=o.sealedAt;c.box=o.box;c.pub=(o.pub||[]).filter(f=>ID.test(f?.id)).map(f=>({id:f.id,name:txt(f.name,10),...(f.letter?{letter:txt(f.letter,2000)}:{}),goals:cleanGoals(f.goals)}));
+  if(c.st==='opened'){c.data={people:c.pub};c.judge={};for(const g in o.judge||{})if(ID.test(g)&&typeof o.judge[g]==='boolean')c.judge[g]=o.judge[g]}return c};
+const wroteIn=c=>Object.values(c.by||{}).some(f=>real(f).length);
+const receive=async()=>{const h=location.hash.match(/^#c=(.+)/)?.[1];if(!h||busy)return;history.replaceState(null,'',location.pathname+location.search);
+  let c;try{c=await unpack(h)}catch{return say('링크가 잘렸습니다. 다시 보내 달라고 하세요.')}
+  snap();let to=c.id;
+  if(c.st!=='draft'){const same=S.caps.find(x=>x.box?.ct===c.box.ct);
+    if(same){if(c.st==='opened'){same.st='opened';same.data=c.data;same.judge={...same.judge,...c.judge}}to=same.id}
+    else{const has=new Set(c.pub.flatMap(f=>f.goals.map(g=>g.t.trim())));
+      /* 같은 내용으로 쓰던 초안은 묻힌 것으로 바꾸고, 따로 적은 목표가 있으면 초안을 남긴다 */
+      S.caps=S.caps.filter(x=>x.st!=='draft'||Object.values(x.by).some(f=>real(f).some(g=>!has.has(g.t.trim()))));
+      if(S.caps.some(x=>x.id===c.id))c.id=uid();to=c.id;S.caps.push(c)}
+    if(!S.fam.some(f=>f.name.trim())&&c.pub.length){S.fam=c.pub.map(f=>({id:f.id,name:f.name}));S.admin=S.fam[0].id}}
+  else{if(!S.fam.some(f=>f.name.trim())){S.fam=c.fam.map(f=>({...f}));S.admin=S.fam[0]?.id||'a';if(!S.fam.length)S.fam=seed().fam}
+    const id={};for(const f of c.fam){const k=f.name.trim(),m=k&&S.fam.find(x=>x.name.trim()===k);if(m)id[f.id]=m.id;else if(k){const n={id:S.fam.some(x=>x.id===f.id)?uid():f.id,name:k};S.fam.push(n);id[f.id]=n.id}}
+    let t=S.caps.find(x=>x.st==='draft'&&x.id===c.id)||S.caps.find(x=>x.st==='draft'&&x.title===c.title);
+    if(!t){t={id:S.caps.some(x=>x.id===c.id)?uid():c.id,st:'draft',title:c.title,openAt:c.openAt,prize:c.prize,by:{}};S.caps.push(t)}
+    else if(!wroteIn(t)){t.title=c.title;t.openAt=c.openAt}
+    if(c.prize.won&&!prize(t).won)t.prize=c.prize;
+    for(const m in c.by){if(!id[m])continue;const l=mine(t,id[m]).goals;for(const g of real(c.by[m])){const e=l.find(x=>x.id===g.id);if(e)e.t=g.t;else if(!l.some(x=>x.t.trim()===g.t.trim()))l.push({id:g.id,t:g.t})}}
+    to=t.id}
+  go('cap',to);say('받은 내용을 불러왔습니다.',true)};
+addEventListener('hashchange',receive);
+
 const acts={
+  send:async()=>{const c=S.view==='home'?order()[0]:cap();if(!c)return;if(c.st==='draft'&&!wroteIn(c))return say('목표를 먼저 적어 주세요.');const url=location.origin+location.pathname+'#c='+await pack(c);
+    if(navigator.share)try{await navigator.share({title:'가족 타임캡슐',url});return}catch(e){if(e.name==='AbortError')return}
+    try{await navigator.clipboard.writeText(url);say('링크를 복사했습니다. 가족 단톡방에 붙여 넣으세요.')}catch{say('복사가 막혔습니다. 다시 눌러 주세요.')}},
   home:()=>go('home'),go:d=>go('cap',d.id),del:drop,ask:()=>{asking=!asking;draw();if(asking)$('pwd').focus()},
   new:()=>{const y=S.today.slice(0,4),c={id:uid(),st:'draft',title:'새 캡슐',openAt:S.today<y+'-12-31'?y+'-12-31':(+y+1)+'-12-31',by:{}};S.caps.push(c);go('cap',c.id)},
   who:d=>{S.who=d.id;draw()},
@@ -307,7 +345,6 @@ const acts={
   more:()=>{const l=mine(cap(),S.who).goals;l.push(G());draw();$('t'+(l.length-1)).focus()},
   less:()=>{const l=mine(cap(),S.who).goals,had=l[l.length-1].t.trim();if(had)snap();l.pop();draw();if(had)say('목표 하나를 지웠습니다.',true)},
   by:d=>{prize(cap()).by=d.v;draw()},
-  out:async()=>{try{await navigator.clipboard.writeText('CAPSULE1.'+b64(te.encode(JSON.stringify(cap()))));say('복사했습니다. 단톡방이나 메모에 붙여 두세요.')}catch{say('복사가 막혔습니다. 다시 눌러 주세요.')}},
   judge:(d,b)=>{const c=cap(),v=d.v==='1',was=all(c),had=rest(c),q=b.getBoundingClientRect();c.judge[d.g]=c.judge[d.g]===v?null:v;draw();roll(was,all(c));if(c.judge[d.g]===true)spark(q.left+q.width/2,q.top+q.height/2);if(had&&!rest(c)&&all(c))lights()}
 };
 app.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!busy)acts[b.dataset.act](b.dataset,b)});
@@ -329,9 +366,7 @@ app.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;const 
     document.activeElement?.blur();run('sb','err','묻는 중',async()=>{const o=prev();if(o&&(await unlock(o.box,pw)).why?.startsWith('비번'))return '비번이 맞지 않습니다.';await Promise.all([doSeal(c,pw),bury(c)]);go('cap',c.id)})}
   if(id==='of')run('sb','err','여는 중',async()=>{const r=await unlock(c.box,$('pwo').value);if(r.why)return r.why;document.activeElement?.blur();await dig(c);r.data.people.forEach(fix);c.st='opened';c.data=r.data;if(r.data.prize)c.prize=r.data.prize;else delete c.prize;c.judge={};go('cap',c.id)});
   if(id==='df')run('db','derr','확인 중',async()=>{const r=await unlock(c.box,$('pwd').value);if(r.why?.startsWith('비번'))return r.why;drop()});
-  if(id==='imp'){const er=$('ierr');er.textContent='';try{const t=$('icode').value.replace(/\s+/g,'');if(!t.startsWith('CAPSULE1.'))throw 0;const n=JSON.parse(td.decode(ub(t.slice(9))));if(!n.id||!n.box?.pw||!n.openAt)throw 0;
-      if(S.caps.some(x=>x.id===n.id&&x.st!=='draft')){er.textContent='이미 있는 캡슐입니다.';return}
-      S.caps=S.caps.filter(x=>x.id!==n.id);S.caps.push({...n,st:'sealed'});go('cap',n.id);say('캡슐을 불러왔습니다.')}catch{er.textContent='백업 글이 아니거나 일부가 잘렸습니다.'}}});
+});
 
 {let old;try{old=JSON.parse(localStorage.getItem(KEY))}catch{}
 S=old?.v===1?old:seed();
@@ -340,7 +375,7 @@ for(const c of S.caps){if(c.by){const w=[...new Set(Object.values(c.by).flatMap(
 if(S.who==null)S.who=S.fam[0].id;
 /* 예전 판의 기본 이름만 있고 아무것도 적지 않았다면 이름부터 새로 받는다 */
 if(S.fam.map(f=>f.name).join()==='아빠,엄마,첫째,둘째'&&S.caps.every(c=>c.st==='draft'&&Object.values(c.by).every(f=>!f.goals.length)))S.fam.forEach(f=>f.name='');
-S.today=local();draw(S.view==='home')}
+S.today=local();draw(S.view==='home');receive()}
 /* 화면을 켜 둔 채 날이 바뀌면 남은 날을 다시 센다. 입력 중에는 건드리지 않는다 */
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy&&S.today!==local()&&cap()?.st!=='draft')draw()});
 navigator.storage?.persist?.().catch(()=>{});
